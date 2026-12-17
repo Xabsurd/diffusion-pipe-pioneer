@@ -10,7 +10,7 @@ GitHub：<https://github.com/Xabsurd/diffusion-pipe-pioneer>
 
 - Qwen-Image-2.1 图片编辑。`control_path` 是一张参考图，`control_paths` 是多张。文本编码器会记下每张参考图插入文本的位置，DiT 把参考图 latent 嵌进这个位置，损失只算目标图。
 - FLUX 3 Klein。`type = 'flux3'`。文生图，以及最多 10 张参考图。参考图留在 latent 里，不进文本编码器。
-- MOSS-Image。`type = 'moss_image'`。目前只有文生图。
+- MOSS-Image。使用 `type = 'moss_image'` 训练文生图。
 - Qwen-Image 和 Flux 2 也可以用 `control_paths` 做多参考图。
 - Qwen-Image-2.1 量化训练：归一化和调制保留 FP32，在线性层前恢复计算精度，避免 Q/K/V 和 MLP 投影的 INT8 权重在前向中反量化。
 - Block swap 支持量化权重与普通权重混用，并避免重复搬运 PEFT 共享的同一份权重。
@@ -34,22 +34,20 @@ LoRA 仍然按 ComfyUI 的格式保存，键名带 `diffusion_model.` 前缀。
 - Qwen-Image-2.1 是 CFG 蒸馏模型。这个分支没有加去蒸馏适配器。需要的话继续用原来的 `merge_adapters`。不加的话，推理时要用 CFG。
 - FLUX 3 要训练 Klein Base。带 `ref_time_in` 的 step-distilled 权重会被拒绝。Base 上训出来的 LoRA 之后可以挂到蒸馏模型上。
 - FLUX 3 的 `shift` 是乘数形式，默认 `6.93`。ComfyUI 采样配置里写的是 `mu = ln(6.93)`，不要把那个数直接抄过来。
-- MOSS-Image 训练 Base 的 bf16 权重。INT8 ConvRot 上训 LoRA 损失会急剧上升，上游已经拒绝这种量化权重。`shift` 用配置里的值，上游示例是 3，本分支示例是 5。这个版本没有编辑路径，写了 `control_path` 或 `control_paths` 会报错。
+- MOSS-Image 文生图 LoRA 训练支持 BF16 和 INT8 ConvRot Base 权重。`shift` 使用配置指定的值，上游示例是 3，本分支文生图示例是 5。
 - FLUX 3 的文本编码器是 Qwen3-VL-4B，MOSS-Image 的是 Qwen3.5-9B（bf16 大约 19GB）。先缓存文本嵌入，训练开始后文本编码器会被卸掉。
 - Flux 2 的参考图 latent 只在缓存时做一次 `process_in`。以前 `prepare_inputs` 里还有一次缩放，但它依赖一个并不存在的 `model_patcher`，那条路径实际上跑不起来。
 
 ## ComfyUI 子模块
 
-这个分支把 `submodules/ComfyUI` 钉在 `6607f36b53c7b695b160ac5b52d595e9e3752a2d`（2026-10-18，`Fix webcam node no longer working`）。这是当前上游指针，比原先的 `c06bf5f` 新，并且仍然包含 Flux 3 和 MOSS-Image。
+这个分支的 `submodules/ComfyUI` 与上游同步，固定在 `74eb0c4b8a1a894e7210326882a8d9a016e37ccb`，包含 Flux 3 和 MOSS-Image。
 
-这个提交需要：
+`requirements.txt` 固定了这个提交需要的依赖版本。
 
-- `comfy-aimdo==0.5.6`
-- `comfy-kitchen==0.2.38`
+- `comfy-aimdo==0.6.0`
+- `comfy-kitchen==0.2.41`
 
-`requirements.txt` 里已经按这个钉死。旧的 0.4.x / 0.2.16 导入不了这份 ComfyUI。
-
-子模块比上游新了一个月左右，旧模型的 Comfy 接口也可能变。合并上游之后，至少跑一次 `python -m unittest test.test_maintained_models`。
+合并上游后，运行 `python -m unittest test.test_maintained_models` 检查模型接口。
 
 ## 和上游同步
 

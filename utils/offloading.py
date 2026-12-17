@@ -1,12 +1,7 @@
 # Copied from Musubi Tuner with modifications:
 # https://github.com/kohya-ss/musubi-tuner/blob/main/modules/custom_offloading_utils.py
 
-# NOTE: this is modified to work with LoRA training only, and checks for 'lora' in the parameter
-# names when doing some of the swapping. It does this because for the optimizer step, all the trained
-# params need to be on GPU. Musubi Tuner and sd-scripts don't have this problem because the LoRA modules
-# are completely separate in those projects, while here we use PEFT which replaces the linear layers with
-# LoRA modules, and therefore when moving parts of the model to/from the GPU we have to take special consideration
-# of the LoRA params which are what is being trained.
+# Optimizer-owned parameters stay on the GPU while frozen block weights swap.
 
 from concurrent.futures import ThreadPoolExecutor
 import gc
@@ -55,7 +50,7 @@ def swap_weight_devices_cuda(device: torch.device, layer_to_cpu: nn.Module, laye
     modules_to_cpu = {k: v for k, v in layer_to_cpu.named_modules()}
     seen_weights = set()
     for module_to_cuda_name, module_to_cuda in layer_to_cuda.named_modules():
-        if 'lora' in module_to_cuda_name:
+        if any(p.requires_grad for p in module_to_cuda.parameters(recurse=False)):
             continue
         if (weight_to_cuda := getattr(module_to_cuda, 'weight', None)) is not None:
             # PEFT exposes the same weight on the wrapper and its base_layer.
@@ -160,7 +155,7 @@ def swap_weight_devices_cuda(device: torch.device, layer_to_cpu: nn.Module, laye
 
 def weights_to_device(layer: nn.Module, device: torch.device):
     for name, module in layer.named_modules():
-        if device.type == 'cpu' and 'lora' in name:
+        if device.type == 'cpu' and any(p.requires_grad for p in module.parameters(recurse=False)):
             continue
         if (weight := getattr(module, 'weight', None)) is not None:
             if hasattr(weight, '_qdata'):

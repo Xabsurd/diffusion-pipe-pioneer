@@ -37,8 +37,9 @@ class Block(nn.Module):
             self.proj.weight.data.copy_(torch.randn(8, 8, device=device, dtype=dtype))
         if alias:
             self.proj = WeightAlias(self.proj)
-        # LoRA weights must stay on CUDA even while the base weight is offloaded.
+        # Trainable LoRA and tile weights stay on CUDA while the base weight swaps.
         self.lora_A = nn.Linear(8, 2, bias=False, device="cuda")
+        self.tile_control = nn.Linear(8, 2, bias=False, device="cuda")
 
 
 def storage(block):
@@ -54,7 +55,10 @@ class SwapWeightDevicesTest(unittest.TestCase):
         expected_outgoing = storage(outgoing).cpu().clone()
         expected_incoming = storage(incoming).clone()
         original_dtype = (storage(outgoing).dtype, storage(incoming).dtype)
-        lora_values = (outgoing.lora_A.weight.clone(), incoming.lora_A.weight.clone())
+        trained_values = [
+            {name: parameter.clone() for name, parameter in block.named_parameters() if parameter.requires_grad}
+            for block in (outgoing, incoming)
+        ]
 
         for _ in range(3):
             cuda_ptr = storage(outgoing).data_ptr()
@@ -69,9 +73,11 @@ class SwapWeightDevicesTest(unittest.TestCase):
             swap_weight_devices_cuda(torch.device("cuda"), incoming, outgoing)
             self.assertTrue(torch.equal(storage(outgoing).cpu(), expected_outgoing))
             self.assertTrue(torch.equal(storage(incoming), expected_incoming))
-            for block, expected in zip((outgoing, incoming), lora_values):
-                self.assertEqual(block.lora_A.weight.device.type, "cuda")
-                self.assertTrue(torch.equal(block.lora_A.weight, expected))
+            for block, expected in zip((outgoing, incoming), trained_values):
+                for name, parameter in block.named_parameters():
+                    if name in expected:
+                        self.assertEqual(parameter.device.type, "cuda")
+                        self.assertTrue(torch.equal(parameter, expected[name]))
 
     def test_bf16_to_int8(self):
         self.check_swap(dict(dtype=torch.bfloat16), dict(dtype=torch.bfloat16, quantized=True))

@@ -14,12 +14,14 @@ See [the upstream repository](https://github.com/tdrussell/diffusion-pipe) for t
 - FLUX 3 Klein Base training, with text-to-image and reference-image edit support.
 - MOSS-Image Base text-to-image training.
 - Multiple reference images for Qwen-Image and Flux 2 through `control_paths`.
-- A newer ComfyUI submodule and pinned dependencies for the added model integrations.
+- Pinned ComfyUI dependencies for the added model integrations.
 - Qwen-Image-2.1 INT8 training fix: preserve FP32 normalization, then restore the compute dtype before linear layers so quantized weights do not fall back to floating-point forward computation.
 - Block-swap fixes for mixed quantized/plain weights and shared PEFT weight aliases.
 
 ### Branch change log
 
+- 2026-11-29
+  - Merge upstream through `c114c67` and update the ComfyUI pin to `74eb0c4`.
 - 2026-10-20
   - Merge upstream through `558fe6f`. MOSS-Image training follows the upstream implementation, and this branch still rejects reference-image datasets. ComfyUI is pinned at `6607f36`.
 - 2026-10-19
@@ -32,7 +34,7 @@ See [the upstream repository](https://github.com/tdrussell/diffusion-pipe) for t
 
 The features and change log in this section are inherited from [tdrussell/diffusion-pipe](https://github.com/tdrussell/diffusion-pipe).
 
-Upstream model support now includes MOSS-Image, through `558fe6f`: SDXL, Flux, LTX-Video, HunyuanVideo (t2v), Cosmos, Lumina Image 2.0, Wan2.1 (t2v and i2v), Chroma, HiDream, Stable Diffusion 3, Cosmos-Predict2, OmniGen2, Flux Kontext, Wan2.2, Qwen-Image, Qwen-Image-Edit, HunyuanImage-2.1, AuraFlow, Z-Image, HunyuanVideo-1.5, Flux 2 (Dev and Klein), Anima, Ernie-Image, LTX 2.3, Ideogram4, Krea 2, MiniMax H3, Qwen-Image-2.1, and MOSS-Image.
+Upstream models supported include SDXL, Flux, LTX-Video, HunyuanVideo (t2v), Cosmos, Lumina Image 2.0, Wan2.1 (t2v and i2v), Chroma, HiDream, Stable Diffusion 3, Cosmos-Predict2, OmniGen2, Flux Kontext, Wan2.2, Qwen-Image, Qwen-Image-Edit, HunyuanImage-2.1, AuraFlow, Z-Image, HunyuanVideo-1.5, Flux 2 (Dev and Klein), Anima, Ernie-Image, LTX 2.3, Ideogram4, Krea 2, MiniMax H3, Qwen-Image-2.1, MOSS-Image, and MiniMax-H3-Image.
 
 ### Upstream features
 
@@ -46,6 +48,9 @@ Upstream model support now includes MOSS-Image, through `558fe6f`: SDXL, Flux, L
 
 ### Upstream change log
 
+- 2026-11-18
+  - Support MiniMax-H3-Image.
+  - Fix MOSS-Image training on INT8 ConvRot weights.
 - 2026-10-18
   - Support MOSS-Image.
   - Fix Qwen-Image-2.1 for the newest ComfyUI.
@@ -71,8 +76,6 @@ Upstream model support now includes MOSS-Image, through `558fe6f`: SDXL, Flux, L
   - Initial LTX 2.3 support. Only T2I and T2V training for now, and no audio.
 - 2026-04-23
   - Support Ernie-Image.
-- 2026-02-04
-  - Support Anima.
 
 ## Windows support
 It will be difficult or impossible to make training work on native Windows. This is because Deepspeed only has [partial Windows support](https://github.com/microsoft/DeepSpeed/blob/master/blogs/windows/08-2024/README.md). Deepspeed is a hard requirement because the entire training script is built around Deepspeed pipeline parallelism. However, it will work on Windows Subsystem for Linux, specifically WSL 2. If you must use Windows I recommend trying WSL 2.
@@ -114,15 +117,6 @@ pip install -r requirements.txt
 ```
 pip install flash-attn
 ```
-
-### Cosmos requirements
-NVIDIA Cosmos (the original Cosmos video model, not Cosmos-Predict2) additionally requires TransformerEngine.
-
-This dependency isn't in the requirements file. You probably need to set some environment variables for it to install correctly. The following command worked for me:
-```
-C_INCLUDE_PATH=/home/anon/miniconda3/envs/diffusion-pipe/lib/python3.12/site-packages/nvidia/cudnn/include:$C_INCLUDE_PATH CPLUS_INCLUDE_PATH=/home/anon/miniconda3/envs/diffusion-pipe/lib/python3.12/site-packages/nvidia/cudnn/include:$CPLUS_INCLUDE_PATH pip install --no-build-isolation transformer_engine[pytorch]
-```
-Edit the paths above for your conda environment.
 
 ## Updating
 ```

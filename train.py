@@ -24,7 +24,7 @@ import numpy as np
 
 from utils import dataset as dataset_util
 from utils import common
-from utils.common import is_main_process, get_rank, DTYPE_MAP, empty_cuda_cache
+from utils.common import is_main_process, get_rank, DTYPE_MAP, empty_cuda_cache, linear_scheduler_steps
 import utils.saver
 from utils.isolate_rng import isolate_rng
 from utils.patches import apply_patches
@@ -274,6 +274,7 @@ def _get_automagic_lrs(optimizer):
 
 
 if __name__ == '__main__':
+    torch._functorch.config.donated_buffer = False  # fixes a compile failure originally seen on MiniMax H3
     # With multiple GPUs / large batch sizes, the dataloader can trigger "too many open files" errors unless we do this.
     torch.multiprocessing.set_sharing_strategy('file_system')
     deepspeed.utils.set_log_level_from_string('info')
@@ -375,7 +376,7 @@ if __name__ == '__main__':
     elif model_type == 'krea2':
         from models import krea2
         model = krea2.Krea2Pipeline(config)
-    elif model_type == 'minimax_h3':
+    elif model_type == 'minimax_h3' or model_type == 'minimax_h3_image':
         from models import minimax_h3
         model = minimax_h3.MinimaxH3Pipeline(config)
     elif model_type == 'qwen_image21':
@@ -742,10 +743,12 @@ if __name__ == '__main__':
             for pg in model.get_param_groups(model_parameters):
                 param_kwargs = kwargs.copy()
                 if isinstance(pg, dict):
-                    # param group
+                    # param group. Groups with no explicit lr keep the optimizer lr.
                     for p in pg['params']:
-                        param_kwargs['lr'] = pg['lr']
-                        optimizer_dict[p] = klass([p], **param_kwargs)
+                        one = kwargs.copy()
+                        if 'lr' in pg:
+                            one['lr'] = pg['lr']
+                        optimizer_dict[p] = klass([p], **one)
                 else:
                     # param
                     optimizer_dict[pg] = klass([pg], **param_kwargs)
@@ -869,7 +872,8 @@ if __name__ == '__main__':
     if scheduler_type == 'constant':
         lr_scheduler = torch.optim.lr_scheduler.ConstantLR(optimizer, factor=1.0)
     elif scheduler_type == 'linear':
-        lr_scheduler = torch.optim.lr_scheduler.LinearLR(optimizer, start_factor=1.0, end_factor=0.0, total_iters=config['epochs'] * steps_per_epoch)
+        end_factor, decay_steps = linear_scheduler_steps(config, steps_per_epoch)
+        lr_scheduler = torch.optim.lr_scheduler.LinearLR(optimizer, start_factor=1.0, end_factor=end_factor, total_iters=decay_steps)
     elif scheduler_type == 'cosine':
         lr_scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=config['epochs'] * steps_per_epoch, eta_min=1e-6)
     else:

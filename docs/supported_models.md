@@ -31,6 +31,7 @@
 |Qwen-Image-2.1  |✅    |✅              |✅                |
 |Flux 3 Klein    |✅    |✅              |✅                |
 |MOSS-Image      |✅    |✅              |✅                |
+|MiniMax-H3-Image|✅    |✅              |✅                |
 
 
 ## SDXL
@@ -695,13 +696,12 @@ shift = 6.93
 
 Train Klein Base, not the step-distilled flow-map checkpoint. A LoRA trained on Base can be loaded on the distilled model afterwards. Text-to-image and up to 10 reference images are supported. Use `control_path` or `control_paths`. Every directory in one run needs the same reference count. The text encoder does not see the reference pixels. References stay in the latent stream, so `uncond_fraction` can stay above 0. The text encoder is Qwen3-VL-4B and is large. Cache embeddings, then let the trainer free it. Saved LoRAs use the ComfyUI key prefix.
 
-This model is only in the ComfyUI commit pinned by this branch. See [docs/maintained-branch.md](maintained-branch.md).
+See [docs/maintained-branch.md](maintained-branch.md) for the pinned ComfyUI revision.
 
 ## MOSS-Image
 ```
 [model]
 type = 'moss_image'
-# MOSS-Image-Base, full bf16. Not an int8-convrot checkpoint.
 diffusion_model = '/data2/imagegen_models/comfyui-models/moss_image_base_bf16.safetensors'
 vae = '/data2/imagegen_models/comfyui-models/flux2-vae.safetensors'
 text_encoders = [
@@ -712,4 +712,19 @@ timestep_sample_method = 'logit_normal'
 shift = 3
 ```
 
-The int8-convrot format will NOT work right for training LoRAs. Loss just goes up sharply. It only happens on this model. You need the full bf16. `diffusion_model_dtype = 'float8'` probably works if you need the VRAM savings, but it will have some quality loss and has not been tested here. This branch also rejects `control_path` and `control_paths`: the release is text-to-image only. All input models and saved models are in ComfyUI format.
+MOSS-Image text-to-image LoRA training also supports INT8 ConvRot weights such as `moss_image_base_int8_convrot_attn.safetensors`. The MOSS-Image dataset must be text-to-image. All input models and saved models are in ComfyUI format.
+
+## MiniMax-H3-Image
+```
+[model]
+type = 'minimax_h3'
+diffusion_model = '/data2/imagegen_models/comfyui-models/minimax_h3_image_pruned_int8_convrot.safetensors'
+vae = '/data2/imagegen_models/comfyui-models/minimax_h3_video_vae_fp16.safetensors'
+text_encoders = [
+    {path = '/data2/imagegen_models/comfyui-models/qwen3vl_32b_minimax_h3_int8_convrot.safetensors', type = 'minimax'}
+]
+dtype = 'bfloat16'
+timestep_sample_method = 'logit_normal'
+merge_adapters = ['/data2/imagegen_models/comfyui-models/minimax_h3_image_undistill_lora.safetensors']
+```
+Everything is ComfyUI format. T2I training only. You can use either the video model or image model VAE: they share the same encoder and latent space (only the decoder differs, which doesn't affect training). Use [this adapter](https://huggingface.co/circlestone-labs/MiniMax-H3-Image-Undistill-Lora) for training. The VAE has 2x more spatial compression compared to most other VAEs, so you should probably train at minimum 1024 resolution.
