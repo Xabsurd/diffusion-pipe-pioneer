@@ -2,11 +2,13 @@
 from dataclasses import dataclass
 import base64
 import io
+from itertools import combinations
 import json
 import math
 import os
 from pathlib import Path
 import urllib.request
+from urllib.parse import urlsplit
 
 from PIL import Image
 
@@ -129,7 +131,11 @@ def anatomy_reward(prompt, ratings):
 def effective_reward(prompt, row):
     override = row.get("reward_override")
     if override is None:
-        return anatomy_reward(prompt, row["ratings"])
+        primary = anatomy_reward(prompt, row["ratings"])
+        if "secondary_ratings" in row:
+            secondary = anatomy_reward(prompt, row["secondary_ratings"])
+            return (primary + secondary) / 2
+        return primary
     if type(override) not in (int, float) or not math.isfinite(override) or not 0 <= override <= 1:
         raise ValueError("reward_override must be a finite number in [0, 1] or null")
     return float(override)
@@ -176,40 +182,112 @@ class ChatCompletionsJudge:
     """Use a vision-capable OpenAI-compatible server, e.g. local llama-server."""
 
     def __init__(self, config):
-        self.url = config.get("url", "http://127.0.0.1:8080/v1/chat/completions")
+        base_url = config.get("base_url", "http://127.0.0.1:8080/v1")
+        self.url = config.get("url", base_url.rstrip("/") + "/chat/completions")
         self.model = config["model"]
         self.timeout = config.get("timeout", 180)
         self.max_new_tokens = config.get("max_new_tokens", 256)
+        self.token_limit_field = config.get("token_limit_field", "max_tokens")
+        self.send_temperature = config.get("send_temperature", True)
+        self.temperature = config.get("temperature", 0)
+        self.image_detail = config.get("image_detail")
+        self.request_options = config.get("request_options", {})
         self.api_key_env = config.get("api_key_env")
 
     def __call__(self, image, instruction):
         with io.BytesIO() as buffer:
             image.convert("RGB").save(buffer, format="PNG")
             encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
+        image_url = {"url": f"data:image/png;base64,{encoded}"}
+        if self.image_detail is not None:
+            image_url["detail"] = self.image_detail
         body = {
+            **self.request_options,
             "model": self.model,
             "messages": [{"role": "user", "content": [
-                {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{encoded}"}},
+                {"type": "image_url", "image_url": image_url},
                 {"type": "text", "text": instruction},
             ]}],
-            "temperature": 0,
-            "max_tokens": self.max_new_tokens,
+            self.token_limit_field: self.max_new_tokens,
         }
+        if self.send_temperature:
+            body["temperature"] = self.temperature
         headers = {"Content-Type": "application/json"}
         if self.api_key_env:
             headers["Authorization"] = f"Bearer {os.environ[self.api_key_env]}"
         request = urllib.request.Request(self.url, json.dumps(body).encode(), headers)
         with urllib.request.urlopen(request, timeout=self.timeout) as response:
-            return json.load(response)["choices"][0]["message"]["content"]
+            content = json.load(response)["choices"][0]["message"]["content"]
+        if isinstance(content, list):
+            content = "".join(part["text"] for part in content if part.get("type") == "text")
+        return content
+
+
+def validate_judge_config(config):
+    def validate_single(settings):
+        if not isinstance(settings, dict):
+            raise ValueError("Each reward judge must be a configuration table")
+        backend = settings.get("backend", "transformers")
+        if backend not in ("transformers", "chat_completions"):
+            raise ValueError("reward.backend must be transformers or chat_completions")
+        if not isinstance(settings.get("model"), str) or not settings["model"].strip():
+            raise ValueError("reward.model must identify a vision model")
+        limit = settings.get("max_new_tokens", 256)
+        if type(limit) is not int or limit < 1:
+            raise ValueError("reward.max_new_tokens must be positive")
+        if backend != "chat_completions":
+            return
+        if "url" in settings and "base_url" in settings:
+            raise ValueError("Specify only one of reward.url or reward.base_url")
+        url = settings.get("url", settings.get("base_url", "http://127.0.0.1:8080/v1"))
+        parsed = urlsplit(url)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            raise ValueError("Reward API URL must be an HTTP(S) endpoint")
+        if settings.get("token_limit_field", "max_tokens") not in ("max_tokens", "max_completion_tokens"):
+            raise ValueError("Reward API token_limit_field must be max_tokens or max_completion_tokens")
+        if settings.get("image_detail") not in (None, "low", "high", "auto"):
+            raise ValueError("Reward API image_detail must be low, high or auto")
+        if type(settings.get("send_temperature", True)) is not bool:
+            raise ValueError("Reward API send_temperature must be boolean")
+        temperature = settings.get("temperature", 0)
+        if type(temperature) not in (int, float) or not math.isfinite(temperature) or temperature < 0:
+            raise ValueError("Reward API temperature must be finite and nonnegative")
+        options = settings.get("request_options", {})
+        reserved = {"model", "messages", "stream", "max_tokens", "max_completion_tokens", "temperature"}
+        if not isinstance(options, dict) or reserved.intersection(options):
+            raise ValueError("reward.request_options cannot override model, messages, streaming, temperature or token limits")
+
+    validate_single(config)
+    for key in ("require_review", "review_on_disagreement"):
+        if type(config.get(key, False)) is not bool:
+            raise ValueError(f"reward.{key} must be boolean")
+    if "secondary" in config:
+        validate_single(config["secondary"])
+        threshold = config.get("disagreement_threshold", 0.2)
+        if type(threshold) not in (float, int) or not 0 <= threshold <= 1:
+            raise ValueError("reward.disagreement_threshold must be in [0, 1]")
+
+
+@dataclass
+class JudgePair:
+    primary: object
+    secondary: object
+    threshold: float
 
 
 def create_judge(config):
-    backend = config.get("backend", "transformers")
-    if backend == "transformers":
-        return TransformersJudge(config)
-    if backend == "chat_completions":
-        return ChatCompletionsJudge(config)
-    raise ValueError(f"Unknown judge backend: {backend}")
+    validate_judge_config(config)
+
+    def create_single(settings):
+        if settings.get("backend", "transformers") == "transformers":
+            return TransformersJudge(settings)
+        return ChatCompletionsJudge(settings)
+
+    primary = create_single(config)
+    if "secondary" not in config:
+        return primary
+    return JudgePair(primary, create_single(config["secondary"]),
+                     config.get("disagreement_threshold", 0.2))
 
 
 def score_image(judge, image_path, prompt):
@@ -223,3 +301,73 @@ def score_image(judge, image_path, prompt):
             if attempt:
                 raise ValueError(f"Invalid score for {image_path}: {error}") from error
             instruction += "\nReturn every required field using valid JSON."
+
+
+def score_candidate(judge, image_path, prompt):
+    """Collect independent judge evidence while retaining the original ratings."""
+    primary_judge = judge.primary if isinstance(judge, JudgePair) else judge
+    primary = score_image(primary_judge, image_path, prompt)
+    primary_reward = anatomy_reward(prompt, primary)
+    result = {
+        "ratings": primary, "automatic_reward": primary_reward,
+        "reward_override": None, "reviewed": False,
+    }
+    if isinstance(judge, JudgePair):
+        secondary = score_image(judge.secondary, image_path, prompt)
+        secondary_reward = anatomy_reward(prompt, secondary)
+        region_disagreement = False
+        for region in prompt.required_regions:
+            a, b = primary[region], secondary[region]
+            if (a is None) != (b is None) or (a is not None and b is not None and abs(a - b) >= 2):
+                region_disagreement = True
+        result.update(
+            secondary_ratings=secondary,
+            primary_reward=primary_reward,
+            secondary_reward=secondary_reward,
+            automatic_reward=(primary_reward + secondary_reward) / 2,
+            judge_disagreement=(
+                abs(primary_reward - secondary_reward) > judge.threshold
+                or primary["people"] != secondary["people"]
+                or region_disagreement
+            ),
+        )
+    return result
+
+
+def pending_reviews(rows, config):
+    """Only apply the requested review policy, retaining fully automatic operation."""
+    return [
+        row["image"] for row in rows
+        if (config.get("require_review", False)
+            or (config.get("review_on_disagreement", True) and row.get("judge_disagreement", False)))
+        and row.get("reviewed") is not True and row.get("reward_override") is None
+    ]
+
+
+def audit_reward_pairs(run_dir):
+    """Compare stored automatic scores against explicit human scores within each prompt."""
+    counts = {name: {"agree": 0, "tie": 0, "disagree": 0}
+              for name in ("automatic_reward", "primary_reward", "secondary_reward")}
+    files = sorted(Path(run_dir).glob("round-*/scores.json"))
+    files += sorted(Path(run_dir).glob("eval-*/prompt-*/scores.json"))
+    for path in files:
+        rows = json.loads(path.read_text())
+        reviewed = [row for row in rows if row.get("reward_override") is not None]
+        for first, second in combinations(reviewed, 2):
+            a, b = first["reward_override"], second["reward_override"]
+            if any(type(value) not in (int, float) or not 0 <= value <= 1 for value in (a, b)):
+                raise ValueError(f"Invalid human reward in {path}")
+            if a == b:
+                continue
+            for name, result in counts.items():
+                if name not in first or name not in second:
+                    continue
+                delta = first[name] - second[name]
+                key = "tie" if delta == 0 else ("agree" if delta * (a - b) > 0 else "disagree")
+                result[key] += 1
+    report = {}
+    for name, result in counts.items():
+        pairs = sum(result.values())
+        if pairs:
+            report[name] = {**result, "pairs": pairs, "agreement": result["agree"] / pairs}
+    return report

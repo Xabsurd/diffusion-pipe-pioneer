@@ -44,9 +44,28 @@ backend = 'transformers'
 model = 'Qwen/Qwen3-VL-2B-Instruct'
 dtype = 'float32'
 max_new_tokens = 256
-# For a separate vision-capable OpenAI-compatible judge:
+# Optional human verification of every sample before an RL update.
+# require_review = true
+
+# To use a local or cloud vision API instead, replace the backend/model above:
 # backend = 'chat_completions'
 # model = 'your-vision-model'
-# url = 'http://127.0.0.1:8080/v1/chat/completions'
-# api_key_env = 'ANATOMY_JUDGE_API_KEY'
+# base_url = 'http://127.0.0.1:8080/v1'
+# api_key_env = 'ANATOMY_JUDGE_API_KEY'  # omit for unauthenticated local servers
 # timeout = 180
+# max_new_tokens = 1024
+# token_limit_field = 'max_completion_tokens'  # if your provider requires it
+# send_temperature = false  # if the model does not accept temperature
+# image_detail = 'high'  # if your provider supports it
+# request_options = {reasoning_effort = 'low'}  # provider-specific options
+
+# Optional independent second judge. If the scores differ by more than this
+# threshold or the judges disagree on anatomy/people, pause for human review.
+# disagreement_threshold = 0.2
+# review_on_disagreement = true
+# [reward.secondary]
+# backend = 'chat_completions'
+# model = 'your-second-vision-model'
+# base_url = 'https://your-provider.example/v1'
+# api_key_env = 'SECOND_ANATOMY_JUDGE_KEY'
+# max_new_tokens = 1024

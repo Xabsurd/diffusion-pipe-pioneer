@@ -66,14 +66,87 @@ as a normal LoRA.
 
 ## Reward and manual correction
 
-The built-in scorer uses a local
-[Qwen3-VL Instruct](https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct) model via
-Transformers on CPU. Set `reward.model` to a compatible local checkpoint or
-Hugging Face model ID. Transformers downloads the weights if they are missing.
-A larger instruction-tuned vision model may improve scoring. Alternatively set
-the backend to `chat_completions` and configure a vision-capable local
-OpenAI-compatible endpoint. A separate server can run on another GPU or
-machine if explicitly configured.
+Choose either the local Transformers scorer or a vision-capable API. Both are
+optional alternatives, and the original
+[Qwen3-VL Instruct](https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct) backend
+continues to run on CPU. Set `reward.model` to a compatible local checkpoint
+or Hugging Face model ID. Transformers downloads missing weights.
+
+### Local or cloud API
+
+Replace the `[reward]` section to use a local llama-server, a vision model
+served on another machine, or a cloud OpenAI-compatible endpoint.
+
+```toml
+[reward]
+backend = 'chat_completions'
+base_url = 'http://127.0.0.1:8080/v1'
+model = 'your-vision-model'
+max_new_tokens = 1024
+# api_key_env = 'ANATOMY_JUDGE_API_KEY'
+```
+
+For a cloud API, set the provider's base URL, model ID and API key environment
+variable. The key is read at request time. The configured server receives the
+generated image and prompt. The legacy full `url` setting is also supported.
+
+Some reasoning-capable endpoints need
+`token_limit_field = 'max_completion_tokens'` or `send_temperature = false`.
+Set `image_detail = 'high'` for providers supporting this option, and use
+`request_options` for provider-specific parameters such as reasoning effort.
+Allow enough output tokens for the model to return the full rating JSON.
+You can test the configured judge against an existing generated image before
+loading Krea 2. Select the matching zero-based prompt index.
+
+```bash
+python tools/train_anatomy_rl.py --config examples/krea2_anatomy_rl.toml \
+  --test-judge /path/to/generated-image.png --prompt-index 0
+```
+
+### Cross-checking and reward calibration
+
+An unvalidated VLM can miss anatomy errors and reward images with hidden hands
+or other shortcuts. For higher-confidence training, optionally add an
+independent second scorer, for instance a cloud API alongside local Qwen.
+
+```toml
+[reward]
+backend = 'transformers'
+model = 'Qwen/Qwen3-VL-2B-Instruct'
+dtype = 'float32'
+disagreement_threshold = 0.2
+review_on_disagreement = true
+
+[reward.secondary]
+backend = 'chat_completions'
+base_url = 'https://your-provider.example/v1'
+model = 'your-vision-model'
+api_key_env = 'ANATOMY_JUDGE_API_KEY'
+max_new_tokens = 1024
+```
+
+The automatic reward is the mean of both independently calculated rewards.
+By default for dual scoring, the runner pauses before an update if a sample
+exceeds the configured reward difference, the judges report different person
+counts, or they disagree materially about a required anatomical region.
+Set a human `reward_override` or confirm the score with `reviewed = true`
+and resume. Set `review_on_disagreement = false` to disable this pause.
+Optionally set `require_review = true` to review every group with either
+one or two judges. A single backend without review settings operates as before.
+
+Agreement between two models does not establish anatomical correctness.
+Before relying on automatic rewards, assign independent human scores in
+`reward_override` across representative Krea 2 prompt groups and check
+within-prompt pairwise agreement without loading the model:
+
+```bash
+python tools/train_anatomy_rl.py --config examples/krea2_anatomy_rl.toml --audit-rewards
+```
+
+The audit reports agreement, ties and disagreements for the automatic reward
+and, when available, each judge. Only images with explicit human scores are used.
+Repeat the comparison on held-out images during training. The reference-velocity
+penalty limits drift but cannot correct a systematically wrong reward.
 
 Every prompt specifies the expected number of people and required visible
 regions. The judge grades each visible region from 0 to 4, encompassing limb
@@ -86,9 +159,10 @@ specify only hands or face as required.
 
 Each round stores a `scores.json` next to the generated images. Inspect the
 explanations and change any rating or set `reward_override` to a number in
-[0, 1]. The automatic reward remains in the file for auditing. Changing only
-the override changes the training reward, while editing the ratings also
-changes region-level metrics.
+[0, 1]. The automatic reward remains in the file for auditing. Changing the
+override replaces the reward even with two judges. Editing the ratings
+also changes region-level metrics. Set `reviewed = true` to confirm a
+score without changing it.
 
 To generate and score one group, review the results at your own pace, and
 then optimize it:
@@ -98,8 +172,8 @@ python tools/train_anatomy_rl.py --config examples/krea2_anatomy_rl.toml --score
 python tools/train_anatomy_rl.py --config examples/krea2_anatomy_rl.toml --resume --rounds 1
 ```
 
-For interactive review before each update, add `--review`. The scorer rejects
-malformed responses and retries once before stopping, preserving any completed
+For interactive review before each update, add `--review` and confirm the
+ratings when prompted. The scorer rejects malformed responses and retries once before stopping, preserving any completed
 scores so that resuming can continue.
 
 ## Evaluation
@@ -118,8 +192,9 @@ python tools/train_anatomy_rl.py --config examples/krea2_anatomy_rl.toml --resum
 python tools/train_anatomy_rl.py --config examples/krea2_anatomy_rl.toml --resume --evaluate
 ```
 
-Each evaluation includes mean reward, correct person count, and the proportion
-of images with a severe error or hidden required region. Also inspect fixed
+Each evaluation includes mean reward, judge disagreement rate, the primary
+judge's correct-person count, and the proportion of images with a severe
+error or hidden required region. Also inspect fixed
 samples by eye. The VLM score is a proxy that can overlook fingers, subtle
 distortions, or unusual poses. Calibrate it against manual ratings, since a
 higher judge reward alone cannot establish improved anatomy.

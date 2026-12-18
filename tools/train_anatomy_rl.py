@@ -17,7 +17,8 @@ import torch
 from safetensors.torch import load_file, save_file
 
 from utils.anatomy_reward import (
-    anatomy_reward, create_judge, effective_reward, read_prompts, score_image,
+    audit_reward_pairs, create_judge, effective_reward, pending_reviews,
+    read_prompts, score_candidate, validate_judge_config,
 )
 from utils.anatomy_rl import forward_noise, group_probabilities, nft_loss, shifted_timesteps
 
@@ -61,13 +62,7 @@ def read_config(path):
         raise ValueError("guidance_scale must be finite and at least 1")
     if not math.isfinite(rl["reference_weight"]) or rl["reference_weight"] < 0:
         raise ValueError("reference_weight must be finite and nonnegative")
-    reward = config["reward"]
-    if reward.get("backend", "transformers") not in ("transformers", "chat_completions"):
-        raise ValueError("reward.backend must be transformers or chat_completions")
-    if not isinstance(reward.get("model"), str) or not reward["model"].strip():
-        raise ValueError("reward.model must identify a vision model")
-    if type(reward.get("max_new_tokens", 256)) is not int or reward.get("max_new_tokens", 256) < 1:
-        raise ValueError("reward.max_new_tokens must be positive")
+    validate_judge_config(config["reward"])
     config.setdefault("blocks_to_swap", 16)
     if type(config["blocks_to_swap"]) is not int or config["blocks_to_swap"] < 0:
         raise ValueError("blocks_to_swap must be a nonnegative integer")
@@ -178,20 +173,22 @@ def collect_group(policy, judge, prompt, directory, seeds, review=False):
 
     rows = read_rows()
     for index in range(len(rows), len(seeds)):
-        ratings = score_image(judge, images[index], prompt)
-        reward = anatomy_reward(prompt, ratings)
-        rows.append({
-            "image": images[index].name, "seed": seeds[index], "ratings": ratings,
-            "automatic_reward": reward, "reward_override": None,
-        })
+        result = score_candidate(judge, images[index], prompt)
+        rows.append({"image": images[index].name, "seed": seeds[index], **result})
         atomic_json(ratings_file, rows)
-        print(f"{images[index].name}: reward={reward:.3f} {ratings['notes']}", flush=True)
+        print(f"{images[index].name}: reward={result['automatic_reward']:.3f} "
+              f"{result['ratings']['notes']}", flush=True)
+        if result.get("judge_disagreement"):
+            print(f"Judges disagree on {images[index].name}; see {ratings_file}", flush=True)
 
     if review:
         input(f"Review {ratings_file}; edit ratings or reward_override, then press Enter here. ")
         rows = read_rows()
         if len(rows) != len(seeds):
             raise ValueError("All rollout images must retain a score")
+        for row in rows:
+            row["reviewed"] = True
+        atomic_json(ratings_file, rows)
     return latents, rows
 
 
@@ -251,6 +248,7 @@ def score_summary(rows, prompt):
     ratings = [row["ratings"] for row in rows]
     return {
         "mean_reward": sum(rewards) / len(rewards),
+        "judge_disagreement_rate": sum(bool(row.get("judge_disagreement")) for row in rows) / len(rows),
         "correct_person_count": sum(r["people"] == prompt.people for r in ratings) / len(ratings),
         "severe_or_hidden_required_region": sum(
             any(r[region] is None or r[region] <= 1 for region in prompt.required_regions)
@@ -267,7 +265,7 @@ def evaluate(policy, judge, prompts, directory, rl):
         _, rows = collect_group(policy, judge, prompt, directory / f"prompt-{index:04}", seeds)
         results.append({"prompt": prompt.text, **score_summary(rows, prompt)})
     aggregate = {key: sum(result[key] for result in results) / len(results)
-                 for key in ("mean_reward", "correct_person_count", "severe_or_hidden_required_region")}
+                 for key in ("mean_reward", "judge_disagreement_rate", "correct_person_count", "severe_or_hidden_required_region")}
     atomic_json(directory / "summary.json", {"aggregate": aggregate, "prompts": results})
     print(json.dumps(aggregate, indent=2))
 
@@ -325,6 +323,10 @@ def train(policy, judge, config, prompts, run_dir, fingerprint, args, eval_promp
         if args.score_only:
             print(f"Review {directory / 'scores.json'} and resume this run to optimize the rollout.")
             return
+        if pending := pending_reviews(rows, config.get("reward", {})):
+            print(f"Review required for {', '.join(pending)}. Set reviewed=true or a manual "
+                  f"reward_override in {directory / 'scores.json'}, then resume.")
+            return
 
         rewards = [effective_reward(prompt, row) for row in rows]
         probabilities = group_probabilities(rewards, rl["reward_scale"])
@@ -359,11 +361,32 @@ def main():
     parser.add_argument("--score-only", action="store_true", help="Generate and score the next group, then exit")
     parser.add_argument("--evaluate", action="store_true", help="Evaluate the current policy on held-out prompts")
     parser.add_argument("--validate-config", action="store_true", help="Check paths and settings without loading models")
+    parser.add_argument("--audit-rewards", action="store_true", help="Compare saved automatic and human scores without CUDA")
+    parser.add_argument("--test-judge", type=Path, help="Score one image without loading Krea 2")
+    parser.add_argument("--prompt-index", type=int, default=0, help="Training prompt index for --test-judge (zero-based)")
     args = parser.parse_args()
     if args.rounds is not None and args.rounds < 1:
         parser.error("--rounds must be positive")
     if args.score_only and args.evaluate:
         parser.error("--score-only and --evaluate cannot be combined")
+
+    if args.audit_rewards:
+        with args.config.open("rb") as stream:
+            run_dir = Path(tomllib.load(stream)["output_dir"])
+        report = audit_reward_pairs(run_dir)
+        print(json.dumps(report or {"message": "No independently scored human preference pairs"}, indent=2))
+        return
+
+    if args.test_judge:
+        with args.config.open("rb") as stream:
+            raw_config = tomllib.load(stream)
+        prompts = read_prompts(raw_config["rl"]["prompts"])
+        if not 0 <= args.prompt_index < len(prompts):
+            parser.error("--prompt-index is outside the prompt list")
+        result = score_candidate(create_judge(raw_config["reward"]), args.test_judge,
+                                 prompts[args.prompt_index])
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+        return
 
     config = read_config(args.config)
     prompts = read_prompts(config["rl"]["prompts"])

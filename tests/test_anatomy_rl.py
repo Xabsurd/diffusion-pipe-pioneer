@@ -12,7 +12,9 @@ from torch import nn
 
 from tools.train_anatomy_rl import train
 from utils.anatomy_reward import (
-    AnatomyPrompt, ChatCompletionsJudge, anatomy_reward, effective_reward, parse_ratings, score_image,
+    AnatomyPrompt, ChatCompletionsJudge, JudgePair, anatomy_reward, audit_reward_pairs,
+    effective_reward, parse_ratings, pending_reviews, score_candidate, score_image,
+    validate_judge_config,
 )
 from utils.anatomy_rl import forward_noise, group_probabilities, nft_loss
 from utils.krea2_rl import Krea2RLPolicy, forward_layers
@@ -57,6 +59,66 @@ class RewardTests(unittest.TestCase):
         with patch("urllib.request.urlopen", side_effect=server):
             result = parse_ratings(judge(Image.new("RGB", (8, 8)), "judge anatomy"))
         self.assertEqual(result["hands"], 4)
+
+    def test_custom_api_options_and_environment_key(self):
+        import io
+        import os
+
+        config = {
+            "backend": "chat_completions", "model": "cloud-vision",
+            "base_url": "https://vision.example/v1/", "api_key_env": "TEST_ANATOMY_JUDGE_KEY",
+            "token_limit_field": "max_completion_tokens", "max_new_tokens": 1024,
+            "send_temperature": False, "image_detail": "high",
+            "request_options": {"reasoning_effort": "low"},
+        }
+        validate_judge_config(config)
+        judge = ChatCompletionsJudge(config)
+        response = {"choices": [{"message": {"content": [{"type": "text", "text": json.dumps(ratings())}]}}]}
+
+        def server(request, timeout):
+            body = json.loads(request.data)
+            self.assertEqual(request.full_url, "https://vision.example/v1/chat/completions")
+            self.assertEqual(request.get_header("Authorization"), "Bearer test-key")
+            self.assertEqual(body["max_completion_tokens"], 1024)
+            self.assertNotIn("temperature", body)
+            self.assertEqual(body["reasoning_effort"], "low")
+            self.assertEqual(body["messages"][0]["content"][0]["image_url"]["detail"], "high")
+            return io.BytesIO(json.dumps(response).encode())
+
+        with patch.dict(os.environ, {"TEST_ANATOMY_JUDGE_KEY": "test-key"}):
+            with patch("urllib.request.urlopen", side_effect=server):
+                self.assertEqual(parse_ratings(judge(Image.new("RGB", (8, 8)), "judge anatomy"))["hands"], 4)
+        with self.assertRaises(ValueError):
+            validate_judge_config({**config, "request_options": {"messages": []}})
+
+    def test_dual_judge_review_and_audit(self):
+        prompt = AnatomyPrompt("A person with visible hands", 1, ("body", "hands"))
+        good = lambda image, instruction: json.dumps(ratings(hands=4))
+        bad = lambda image, instruction: json.dumps(ratings(hands=0))
+        judge = JudgePair(good, bad, 0.2)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "sample.png"
+            Image.new("RGB", (8, 8)).save(path)
+            row = {"image": path.name, **score_candidate(judge, path, prompt)}
+            self.assertTrue(row["judge_disagreement"])
+            self.assertAlmostEqual(row["automatic_reward"], (row["primary_reward"] + row["secondary_reward"]) / 2)
+            self.assertAlmostEqual(effective_reward(prompt, row), row["automatic_reward"])
+            self.assertEqual(pending_reviews([row], {}), [path.name])
+            self.assertEqual(pending_reviews([row], {"review_on_disagreement": False}), [])
+            row["reward_override"] = 0.2
+            self.assertEqual(pending_reviews([row], {}), [])
+            self.assertEqual(effective_reward(prompt, row), 0.2)
+
+            other = {"image": "other.png", "reward_override": 0.9,
+                     "automatic_reward": 0.95, "primary_reward": 0.5, "secondary_reward": 1.0}
+            round_dir = root / "round-00001"
+            round_dir.mkdir()
+            (round_dir / "scores.json").write_text(json.dumps([row, other]))
+            audit = audit_reward_pairs(root)
+            self.assertEqual(audit["automatic_reward"]["agree"], 1)
+            self.assertEqual(audit["primary_reward"]["disagree"], 1)
+            self.assertEqual(audit["secondary_reward"]["agree"], 1)
 
     def test_invalid_response_is_retried(self):
         prompt = AnatomyPrompt("One face", 1, ("face",))
@@ -150,7 +212,7 @@ class TrainingLoopTests(unittest.TestCase):
                 "reference_weight": 0.05, "gradient_clipping": 1.0, "old_policy_ema": 0.5,
                 "rounds": 1, "save_every": 1,
             }
-            config = {"rl": rl}
+            config = {"rl": rl, "reward": {"require_review": True}}
             def judge(image, instruction):
                 return json.dumps(ratings(hands=4 if image.getpixel((0, 0))[0] > 0 else 0))
 
@@ -167,6 +229,11 @@ class TrainingLoopTests(unittest.TestCase):
             args.resume, args.score_only = True, False
             resumed = TinyPolicy()
             with patch.object(resumed, "sample", side_effect=AssertionError("rollout was regenerated")):
+                train(resumed, judge, config, [prompt], run_dir, "test", args, [])
+                self.assertEqual(resumed.parameters["weight"].item(), 0)
+                self.assertEqual(torch.load(run_dir / "checkpoint.pt", weights_only=True)["completed"], 0)
+                rows[1]["reviewed"] = True
+                file.write_text(json.dumps(rows))
                 train(resumed, judge, config, [prompt], run_dir, "test", args, [])
             self.assertNotEqual(resumed.parameters["weight"].item(), 0)
             state = torch.load(run_dir / "checkpoint.pt", weights_only=True)
