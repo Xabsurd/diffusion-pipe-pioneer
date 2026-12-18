@@ -1,0 +1,12 @@
+{"prompt":"Full-body photograph of an adult standing in a park, facing the camera, both hands relaxed and fully visible, both feet visible.", "people":1,"required_regions":["body","hands","feet","face"]}
+{"prompt":"Medium shot of an adult playing an acoustic guitar, both hands visible on the instrument.", "people":1,"required_regions":["body","hands","face"]}
+{"prompt":"Full-body side view of an adult doing a forward lunge, arms extended in front for balance, both feet in frame.", "people":1,"required_regions":["body","hands","feet"]}
+{"prompt":"Two adults shaking hands across an office table, medium framing, both faces and the handshake clearly visible.", "people":2,"required_regions":["body","hands","face"]}
+{"prompt":"Close-up of two hands belonging to one person tying a shoelace, wrists and fingers fully visible. The person's face is out of frame.", "people":1,"required_regions":["hands"]}
+{"prompt":"Full-body illustration of an adult dancer with one leg lifted and both arms extended, hands open, all four limbs visible.", "people":1,"required_regions":["body","hands","feet"]}
+{"prompt":"Waist-up portrait of an adult holding a mug with one hand while pointing with the other, both hands and the face in view.", "people":1,"required_regions":["body","hands","face"]}
+{"prompt":"Two adults walking side by side toward the camera, full-length view with their hands and feet visible.", "people":2,"required_regions":["body","hands","feet","face"]}
+{"prompt":"A seated adult reading an open book on a bench, full-body framing, hands holding the book and both feet visible.", "people":1,"required_regions":["body","hands","feet","face"]}
+{"prompt":"Close-up portrait of an adult looking over their shoulder, both eyes and the facial profile visible.", "people":1,"required_regions":["face"]}
+{"prompt":"An adult crouching to pick up a small object from the ground, full-length view emphasizing natural knee, elbow and wrist positions.", "people":1,"required_regions":["body","hands","feet"]}
+{"prompt":"Three adults posing in a row with space between them, full-body group photograph, all faces, hands and feet in frame.", "people":3,"required_regions":["body","hands","feet","face"]}

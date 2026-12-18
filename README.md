@@ -136,6 +136,8 @@ For images, any image format that can be loaded by Pillow should work. For video
 ## Supported models
 See the [supported models doc](./docs/supported_models.md) for more information on how to configure each model, the options it supports, and the format of the saved LoRAs.
 
+The [Krea 2 anatomy RL trainer](./docs/anatomy_rl.md) fine-tunes a LoRA with online human-anatomy rewards.
+
 ## Training
 **Start by reading through the config files in the examples directory.** Almost everything is commented, explaining what each setting does. [This config file](./examples/main_example.toml) is the main example with all of the comments. [This dataset config file](./examples/dataset.toml) has the documentation for the dataset options.
 

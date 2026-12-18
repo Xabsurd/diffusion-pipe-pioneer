@@ -1,0 +1,52 @@
+# Use tools/train_anatomy_rl.py from the repository root.
+output_dir = '/path/to/output/krea2-anatomy-rl'
+# Adjust to your checkpoint and available VRAM. A larger value saves VRAM.
+blocks_to_swap = 16
+
+[model]
+type = 'krea2'
+diffusion_model = '/path/to/krea2_raw_bf16_int8_convrot_comfy.safetensors'
+vae = '/path/to/qwen_image_vae.safetensors'
+text_encoders = [
+    {path = '/path/to/qwen3vl_4b_bf16.safetensors', type = 'krea2'},
+]
+dtype = 'bfloat16'
+# For a full BF16 checkpoint, optionally set diffusion_model_dtype = 'float8'.
+
+[adapter]
+type = 'lora'
+rank = 16
+# For an existing standard Pioneer LoRA, use its original rank and its folder.
+# init_from_existing = '/path/to/exported/adapter'
+
+[rl]
+prompts = 'examples/krea2_anatomy_prompts.jsonl'
+eval_prompts = 'examples/krea2_anatomy_eval.jsonl'
+width = 512
+height = 512
+sampling_steps = 20
+sampling_shift = 1.15
+guidance_scale = 1.0
+group_size = 4
+train_timesteps = 2
+rounds = 100
+seed = 1234
+learning_rate = 1e-5
+beta = 1.0
+reward_scale = 0.25
+reference_weight = 0.05
+old_policy_ema = 0.5
+gradient_clipping = 1.0
+save_every = 10
+
+[reward]
+backend = 'transformers'
+model = 'Qwen/Qwen3-VL-2B-Instruct'
+dtype = 'float32'
+max_new_tokens = 256
+# For a separate vision-capable OpenAI-compatible judge:
+# backend = 'chat_completions'
+# model = 'your-vision-model'
+# url = 'http://127.0.0.1:8080/v1/chat/completions'
+# api_key_env = 'ANATOMY_JUDGE_API_KEY'
+# timeout = 180

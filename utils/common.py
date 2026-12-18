@@ -27,7 +27,13 @@ AUTOCAST_DTYPE = None
 
 
 def get_rank():
-    return dist.get_rank()
+    if dist.is_initialized():
+        return dist.get_rank()
+    if torch.distributed.is_initialized():
+        return torch.distributed.get_rank()
+    if int(os.environ.get('WORLD_SIZE', '1')) > 1:
+        raise RuntimeError('Distributed rank requested before initialization')
+    return 0
 
 
 def is_main_process():

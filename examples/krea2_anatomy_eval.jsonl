@@ -1,0 +1,6 @@
+{"prompt":"Full-length photograph of an adult waving with an open hand while stepping across a sidewalk, both shoes and the face visible.", "people":1,"required_regions":["body","hands","feet","face"]}
+{"prompt":"Medium photograph of an adult holding a smartphone in one hand and touching its screen with the other, both wrists and fingers visible.", "people":1,"required_regions":["body","hands","face"]}
+{"prompt":"Two adults passing a basketball between them, full-body action shot of both people with visible hands and feet.", "people":2,"required_regions":["body","hands","feet","face"]}
+{"prompt":"Close-up of one adult's two hands folding a paper origami crane, fingers and wrists clearly visible.", "people":1,"required_regions":["hands"]}
+{"prompt":"Full-length drawing of a seated adult crossing one ankle over the other with hands resting on their knees.", "people":1,"required_regions":["body","hands","feet","face"]}
+{"prompt":"A close-up three-quarter view portrait of an adult smiling, with both eyes, nose and mouth clearly visible.", "people":1,"required_regions":["face"]}
